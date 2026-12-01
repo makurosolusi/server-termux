@@ -1,8 +1,18 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# Idempotent (service-daemon uses a pidfile): safe from Termux:Boot, the job scheduler or by hand.
+# Boot helper (Termux:Boot, install.sh, by hand). It starts runsvdir only when none is alive: a second one
+# would respawn a second runsv for every service. The 15-minute watchdog is Panel Termux's panel-watchdog.
+# Exits 0 when runsvdir is already alive, even if its services are orphaned: runsvdir respawns the runsv itself.
 export SVDIR=/data/data/com.termux/files/usr/var/service LOGDIR=/data/data/com.termux/files/usr/var/log
-echo "$(date "+%F %T") ensure-services by=${1:-job} $(uptime)" >> /data/data/com.termux/files/home/.termux/ensure.log
+echo "$(date "+%F %T") ensure-services by=${1:-manual} $(uptime)" >> /data/data/com.termux/files/home/.termux/ensure.log
 termux-wake-lock
 # An openssh upgrade reinstalls sshd/down, which would keep sshd off after the next reboot.
 rm -f $SVDIR/sshd/down
+# A runsvdir is alive when argv0 (first NUL-separated word of cmdline, or the first word of the title that
+# `runsvdir -P` writes over it) has the basename runsvdir: bare or full path. Later arguments do not count.
+for c in "${PROC:-/proc}"/[0-9]*/cmdline; do
+  # shellcheck disable=SC2046  # splitting argv0 off the title is the point; no glob chars matter, only ${1##*/} is used
+  set -- $(cat "$c" 2>/dev/null | tr '\0' '\n' | head -n 1)
+  [ "${1##*/}" = runsvdir ] && exit 0
+done
 service-daemon start >/dev/null 2>&1 || true
+exit 0

@@ -16,7 +16,7 @@ HP ini (Android, Termux) bekerja sebagai **server** 24 jam. Website di dalamnya 
 Internet → Cloudflare → cloudflared (di HP) → app di ~/sites/*
 ```
 
-Saat HP menyala, **Termux:Boot** menjalankan semua service secara otomatis: ssh, database postgres, cloudflared, dan PM2 (pengelola app). Service yang mati akan dinyalakan lagi otomatis. Sebagai cadangan, ada pengecekan berkala setiap 15 menit.
+Saat HP menyala, **Termux:Boot** menjalankan semua service secara otomatis: ssh, database postgres, cloudflared, dan setiap website (satu service runit `site-<nama>`, dikelola Panel Termux). Service yang mati akan dinyalakan lagi otomatis. Sebagai cadangan, watchdog Panel Termux (`~/panel/panel-watchdog`) mengecek setiap 15 menit dan menyalakan runit bila Android mematikannya.
 
 Kalau ada yang rusak, jalankan ulang installer. Ini aman dilakukan, data dan konfigurasi yang sudah ada tidak ditimpa:
 
@@ -49,8 +49,8 @@ ssh @NAME@        # alias di ~/.ssh/config: HostName <IP Tailscale>, Port 8022; 
 
 ```sh
 export SVDIR=$PREFIX/var/service
-sv status sshd postgres cloudflared pm2   # semuanya harus "run"
-pm2 ls                                    # semua app "online"
+sv status sshd postgres cloudflared   # semuanya harus "run"
+sv status site-*                      # semua situs harus "run" (kecuali yang sengaja dihentikan)
 ```
 
 ## Penting

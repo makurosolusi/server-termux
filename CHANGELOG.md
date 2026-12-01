@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **pm2 is gone.** `install.sh` no longer installs or starts pm2, `nodejs-lts`, `pm2-logrotate`, the pm2 runit
+  service or `~/sites/ecosystem.config.js`, so a rerun cannot start sites twice beside Panel Termux 0.7.0, which
+  runs each site as its own runit service `site-<name>`. It installs `util-linux` (flock/setsid) instead.
+- `~/sites` is created and `~/sites/apps.json` is written as `[]` with mode 600, both only when absent.
+- `ensure-services` is no longer scheduled by the installer (Panel Termux's `panel-watchdog`, job 4271, does
+  that) and starts runsvdir only when none is alive. The boot start and the wake lock stay. An older
+  `ensure-services` job is cancelled, only if `termux-job-scheduler --pending` lists it.
+- The docs on the phone (`~/README.md`, `~/CLAUDE.md`, `~/sites/README*.md`) describe runit sites instead of pm2.
+  Only new phones get the new text.
+
+### Removed
+- `files/sv/pm2` and `files/sites/ecosystem.config.js`.
+
+### Breaking
+- `install.sh` stops before any change on a phone whose `$PREFIX/var/service/pm2` has no `down` file. Move the
+  sites first with `panel move-sites`.
+
 ## [0.2.2] - 2026-11-28
 
 ### Changed

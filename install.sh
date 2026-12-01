@@ -1,6 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# Usage: sh install.sh NAME — turn this Termux into an always-on server (sshd, postgres, pm2,
-# cloudflared under runit, restarted on boot and every 15 min). Idempotent: rerun it to repair.
+# Usage: sh install.sh NAME — turn this Termux into an always-on server (sshd, postgres and
+# cloudflared under runit, started on boot). Sites are runit services made by Panel Termux
+# (0.7.0+), whose watchdog restarts runit every 15 min. Idempotent: rerun it to repair.
 set -eu
 
 NAME=${1:-}
@@ -17,7 +18,7 @@ missing() { for p; do dpkg -s "$p" >/dev/null 2>&1 || printf '%s ' "$p"; done; }
 running() { sv status "$1" 2>/dev/null | grep -q '^run:'; }
 # put SRC DEST [MODE]: copy from files/ with @NAME@ filled in, atomically.
 put() { sed "s/@NAME@/$NAME/g" "$here/files/$1" > "$2.new" && chmod "${3:-644}" "$2.new" && mv "$2.new" "$2"; }
-# Docs and the app list belong to the user after the first install.
+# Docs and the site list belong to the user after the first install.
 put_once() { [ -f "$2" ] || put "$@"; }
 svc_log() { mkdir -p "$SVDIR/$1/log" && ln -sf "$PREFIX/share/termux-services/svlogger" "$SVDIR/$1/log/run"; }
 # Removing `down` does not start a service whose runsv is already running, so also `sv up`.
@@ -33,11 +34,15 @@ sv_on() {
 
 [ -d "${PREFIX:-}/bin" ] || die "run this inside Termux"
 case $NAME in *[!a-z0-9-]*) die "NAME may only contain a-z, 0-9 and -" ;; esac
+# A phone whose sites still run under pm2 must be moved by the panel first: starting runit sites
+# beside pm2 would run every site twice. Checked before anything is changed.
+[ ! -d "$SVDIR/pm2" ] || [ -f "$SVDIR/pm2/down" ] ||
+  die "this phone still runs its sites with pm2 ($SVDIR/pm2 has no 'down'). Nothing was changed. Move the sites first: panel move-sites (see: panel docs pm2)"
 
 step packages
 # Install only what is missing: a repair rerun must not upgrade openssh/postgres under a live server.
 m=$(missing glibc-repo); [ -z "$m" ] || pkg install -y $m
-m=$(missing openssh termux-services termux-api postgresql nodejs-lts cloudflared glibc-runner rsync procps nano)
+m=$(missing openssh termux-services termux-api postgresql util-linux cloudflared glibc-runner rsync procps nano)
 [ -z "$m" ] || { apt-get update; pkg install -y $m; }
 
 step ssh
@@ -56,20 +61,10 @@ step postgres
 pgdata=$PREFIX/var/lib/postgresql
 [ -f "$pgdata/PG_VERSION" ] || initdb -D "$pgdata" -U postgres --auth-local=trust --auth-host=scram-sha-256 >/dev/null
 
-step pm2
-command -v pm2 >/dev/null || npm install -g pm2
+step sites
+# Panel Termux makes one runit service per site (site-<name>) from this list; apps.json holds env values, hence 600.
 mkdir -p "$HOME/sites"
-put_once sites/ecosystem.config.js "$HOME/sites/ecosystem.config.js"
-put_once sites/apps.json "$HOME/sites/apps.json"
-if [ ! -d "$HOME/.pm2/modules/pm2-logrotate" ]; then
-  pm2 install pm2-logrotate >/dev/null
-  pm2 set pm2-logrotate:max_size 10M >/dev/null
-  pm2 set pm2-logrotate:retain 7 >/dev/null
-  pm2 set pm2-logrotate:compress true >/dev/null
-fi
-# pm2 CLI commands spawn their own daemon when pm2-runtime is down; it would fight runit's pm2.
-running pm2 || pm2 kill >/dev/null
-mkdir -p "$SVDIR/pm2" && put sv/pm2/run "$SVDIR/pm2/run" 755 && svc_log pm2
+put_once sites/apps.json "$HOME/sites/apps.json" 600
 
 step cloudflared
 cf=$HOME/.cloudflared
@@ -85,14 +80,21 @@ fi
   later "tunnel: run 'cloudflared tunnel login' (open the URL, pick the domain), then rerun: sh $here/install.sh $NAME"
 }
 
-step boot + watchdog
+step boot
 mkdir -p "$HOME/bin" "$HOME/.termux/boot"
 put bin/ensure-services "$HOME/bin/ensure-services" 755
 put .termux/boot/start-services "$HOME/.termux/boot/start-services" 755
-timeout 20 termux-job-scheduler --job-id 1 --period-ms 900000 --persisted true --script "$HOME/bin/ensure-services" >/dev/null ||
-  later "watchdog job not scheduled: install the Termux:API app, then rerun install.sh"
+# The 15-minute watchdog is panel-watchdog (job 4271, installed by `panel init`). An older install.sh scheduled
+# ensure-services as a job; two starters race, so cancel it, but only if the scheduler lists it. No --network flag
+# anywhere: `--network none` makes Termux:API crash on every later --pending.
+jobs=$(timeout 20 termux-job-scheduler --pending 2>/dev/null || true)
+printf '%s\n' "$jobs" | grep 'ensure-services' | grep -o 'Pending Job *[0-9]*' | grep -o '[0-9]*$' | while read -r id; do
+  timeout 20 termux-job-scheduler --cancel --job-id "$id" >/dev/null && echo "cancelled old ensure-services job $id"
+done
+[ -f "$HOME/panel/panel-watchdog" ] ||
+  later "nothing restarts runit after Android kills it until Panel Termux (0.7.0+) is installed: run 'panel init' (its watchdog runs every 15 min)"
 sh "$HOME/bin/ensure-services" manual
-for s in sshd postgres pm2; do sv_on $s; done
+for s in sshd postgres; do sv_on $s; done
 [ ! -f "$cf/config.yml" ] || sv_on cloudflared
 
 step docs
@@ -102,7 +104,7 @@ ln -sf CLAUDE.md "$HOME/AGENTS.md"
 put_once home/sites/README.md "$HOME/sites/README.md"
 
 step check
-up="sshd postgres pm2"; [ ! -f "$cf/config.yml" ] || up="$up cloudflared"
+up="sshd postgres"; [ ! -f "$cf/config.yml" ] || up="$up cloudflared"
 sv -w 30 check $up || die "a service is not running; see $LOGDIR/sv/<name>/current"
 i=0; until pg_isready -q -h 127.0.0.1; do i=$((i + 1)); [ $i -le 15 ] || die "postgres not accepting connections"; sleep 1; done
 echo "server $NAME: $up running"

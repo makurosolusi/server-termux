@@ -2,11 +2,12 @@
 
 Turn an Android phone into an always-on server for Bun single-binary web apps, the same way
 the POCO production phone is set up, minus the apps: sshd (key only), PostgreSQL (localhost),
-PM2 with no sites yet (only the `pm2-guard` keep-alive app), and a Cloudflare Tunnel, all under runit. Everything starts on boot
-via Termux:Boot and is rechecked every 15 minutes by termux-job-scheduler.
+and a Cloudflare Tunnel, all under runit. Everything starts on boot via Termux:Boot. Sites are
+not installed here: Panel Termux (0.7.0+) runs each site as its own runit service `site-<name>` (list in
+`~/sites/apps.json`) and its watchdog restarts runit every 15 minutes. pm2 and Node are no longer installed.
 
-`install.sh` is idempotent. Rerunning it repairs services without overwriting data, your app
-list (`~/sites/ecosystem.config.js`, `~/sites/apps.json`), the tunnel config or the docs on the phone.
+`install.sh` is idempotent. Rerunning it repairs services without overwriting data, your site
+list (`~/sites/apps.json`), the tunnel config or the docs on the phone.
 
 ## New phone
 
@@ -31,6 +32,11 @@ list (`~/sites/ecosystem.config.js`, `~/sites/apps.json`), the tunnel config or 
      IdentityFile ~/.ssh/id_ed25519_frpc
    ```
 
+**Phones that still run sites with pm2:** `install.sh` refuses to run (nothing is changed) while
+`$PREFIX/var/service/pm2` exists without a `down` file. Move the sites with `panel move-sites` first.
+A rerun also cancels a termux-job-scheduler job that runs `ensure-services` (left by an older
+installer), but only if `termux-job-scheduler --pending` lists it.
+
 `authorized_keys` in this repo is the public key that may log in. Password login is turned off.
 
 ## What is where on the phone
@@ -39,10 +45,9 @@ list (`~/sites/ecosystem.config.js`, `~/sites/apps.json`), the tunnel config or 
 |---|---|
 | `~/README.md`, `~/sites/README.md` | Operating guide: add a site, domain, database, backup |
 | `~/CLAUDE.md` (= `~/AGENTS.md`) | Rules for AI agents working on the phone |
-| `~/sites/ecosystem.config.js` | PM2 app list (hand-written sites + `pm2-guard`, loads `apps.json`) |
-| `~/sites/apps.json` | Sites managed by Panel Termux (written by the panel) |
+| `~/sites/apps.json` | Sites managed by Panel Termux (written by the panel, mode 600, created as `[]` only when absent) |
 | `$PREFIX/var/service/*` | runit services, logs in `$PREFIX/var/log/sv/*/current` |
-| `~/bin/ensure-services` | Boot + watchdog, log in `~/.termux/ensure.log` |
+| `~/bin/ensure-services` | Boot start of runit (only when no runsvdir is alive), log in `~/.termux/ensure.log` |
 
 Secrets (tunnel credentials, database passwords, app `.env`) are created on the phone and
 never belong in this repo.
