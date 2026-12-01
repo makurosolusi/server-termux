@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Security
+- **The maintainer's SSH public key is no longer shipped.** 0.2.2 and earlier included it as `authorized_keys`
+  and `install.sh` added it to every phone it installed, then turned off password login. The file is removed
+  (and git-ignored) and the installer adds only keys you give it. See the README migration note to find and
+  remove the old key on a phone you installed earlier.
+
+### Added
+- `sh install.sh NAME [--ssh-key <file|->]`: your public key(s) from a file or stdin. Lines must be a known
+  key type plus base64 (private keys, option prefixes and other text are refused); only type and fingerprint are
+  printed. Keys are deduplicated and never removed, and a missing final newline in `authorized_keys` no longer
+  merges two keys. Without the flag, keys already in `~/.ssh/authorized_keys` are used.
+
+### Changed
+- With no key at all, `install.sh` stops before changing anything and never turns off password login.
+- Unknown arguments print the usage and exit 2 with nothing changed.
+
 ### Changed
 - **pm2 is gone.** `install.sh` no longer installs or starts pm2, `nodejs-lts`, `pm2-logrotate`, the pm2 runit
   service or `~/sites/ecosystem.config.js`, so a rerun cannot start sites twice beside Panel Termux 0.7.0, which
