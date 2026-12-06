@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.4.0] - 2026-12-06
+
+The repo is retired and archived: Panel Termux 0.8.0 or newer (`panel init`) is the only installer.
+See [Panel Termux](https://github.com/makurosolusi/panel-termux).
+
+### Changed
+- The README now points to Panel Termux and keeps the SSH key migration note for phones installed with 0.2.2
+  or earlier. New phones: install Termux, Termux:Boot and Termux:API, then run the Panel Termux install line
+  (`panel init`).
+- A phone set up with server-termux needs nothing undone: run `panel init`. It keeps the data, sites, tunnel and
+  SSH keys, and replaces the guides on the phone you never edited with the current ones.
+
+### Removed
+- Support. `install.sh` stays in the history but gets no more fixes; do not run it on new phones.
+
 ## [0.3.0] - 2026-12-06
 
 Needs Panel Termux 0.7.0 or newer. Includes the 0.2.3 SSH key fix (below).
