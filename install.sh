@@ -1,16 +1,25 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# Usage: sh install.sh NAME — turn this Termux into an always-on server (sshd, postgres, pm2,
+# Usage: sh install.sh NAME [--ssh-key <file|->] — turn this Termux into an always-on server (sshd, postgres, pm2,
 # cloudflared under runit, restarted on boot and every 15 min). Idempotent: rerun it to repair.
+# SSH keys come only from --ssh-key (a public key file, or - for stdin) or from ~/.ssh/authorized_keys.
 set -eu
 
-NAME=${1:-}
-[ -n "$NAME" ] || { echo "usage: sh install.sh NAME   (server and tunnel name, e.g. poco2)" >&2; exit 2; }
+usage() { echo "usage: sh install.sh NAME [--ssh-key <file|->]   (NAME: server and tunnel name, e.g. poco2; key: public key file, or - for stdin)" >&2; exit 2; }
+die() { echo "install: $*" >&2; exit 1; }
+NAME='' keysrc=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    --ssh-key) [ $# -ge 2 ] && [ -z "$keysrc" ] || usage; keysrc=$2; shift 2 ;;
+    -?*) usage ;;
+    *) [ -z "$NAME" ] || usage; NAME=$1; shift ;;
+  esac
+done
+[ -n "$NAME" ] || usage
 here=$(cd "$(dirname "$0")" && pwd)
 export SVDIR=$PREFIX/var/service LOGDIR=$PREFIX/var/log
 todo=
 
 step() { printf '\n== %s\n' "$*"; }
-die() { echo "install: $*" >&2; exit 1; }
 later() { todo="$todo
   - $*"; }
 missing() { for p; do dpkg -s "$p" >/dev/null 2>&1 || printf '%s ' "$p"; done; }
@@ -34,6 +43,31 @@ sv_on() {
 [ -d "${PREFIX:-}/bin" ] || die "run this inside Termux"
 case $NAME in *[!a-z0-9-]*) die "NAME may only contain a-z, 0-9 and -" ;; esac
 
+# SSH keys, validated before anything is changed. Only "TYPE BASE64" lines are accepted (comments and blank
+# lines skipped): a private key, an options prefix (command="...") or any other text is refused. Key text is
+# never printed, only its type and fingerprint.
+ak=$HOME/.ssh/authorized_keys
+keys=
+if [ -n "$keysrc" ]; then
+  if [ "$keysrc" = - ]; then raw=$(cat); else [ -f "$keysrc" ] || die "cannot read key file $keysrc"; raw=$(cat "$keysrc"); fi
+  keys=$(printf '%s\n' "$raw" | awk '
+    { sub(/\r$/, "") }
+    /^[ \t]*(#|$)/ { next }
+    $1 !~ /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)$/ || $2 !~ /^[A-Za-z0-9+\/]+=?=?$/ || length($2) < 20 {
+      print "install: --ssh-key line " NR " is not a public key line (want: TYPE BASE64 [comment]); nothing was changed" > "/dev/stderr"; exit 1 }
+    { print $1, $2 }') || exit 1
+  [ -n "$keys" ] || die "no public key found in --ssh-key input"
+  printf '%s\n' "$keys" | while read -r t b; do
+    if command -v ssh-keygen >/dev/null 2>&1; then
+      printf '%s %s\n' "$t" "$b" | ssh-keygen -lf - 2>/dev/null | awk '{ print "key: " $NF, $2 }' | grep . ||
+        die "--ssh-key holds a $t line that is not a valid public key; nothing was changed"
+    else echo "key: $t"; fi
+  done
+fi
+have_ak() { [ -f "$ak" ] && grep -qv '^[[:space:]]*\(#\|$\)' "$ak"; }
+[ -n "$keys" ] || have_ak ||
+  die "no SSH key: pass --ssh-key <your .pub file> (or - for stdin). Nothing was changed. Password login stays on until a key is installed"
+
 step packages
 # Install only what is missing: a repair rerun must not upgrade openssh/postgres under a live server.
 m=$(missing glibc-repo); [ -z "$m" ] || pkg install -y $m
@@ -42,12 +76,14 @@ m=$(missing openssh termux-services termux-api postgresql nodejs-lts cloudflared
 
 step ssh
 mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-ak=$HOME/.ssh/authorized_keys
 touch "$ak" && chmod 600 "$ak"
-grep -v '^#' "$here/authorized_keys" | grep . | while read -r k; do
-  grep -qxF "$k" "$ak" || echo "$k" >> "$ak"
+# Existing keys are never removed. A file without a final newline must not merge its last key with ours.
+[ ! -s "$ak" ] || [ "$(tail -c1 "$ak" | wc -l)" -gt 0 ] || echo >> "$ak"
+[ -z "$keys" ] || printf '%s\n' "$keys" | while read -r t b; do
+  awk -v t="$t" -v b="$b" '{ for (i = 1; i < NF; i++) if ($i == t && $(i + 1) == b) f = 1 } END { exit !f }' "$ak" ||
+    echo "$t $b" >> "$ak"
 done
-[ -s "$ak" ] || die "no key in $ak; refusing to turn off password login"
+have_ak || die "no key in $ak; refusing to turn off password login"
 mkdir -p "$PREFIX/etc/ssh/sshd_config.d"
 printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > "$PREFIX/etc/ssh/sshd_config.d/10-key-only.conf"
 sshd -t || die "sshd config is invalid"

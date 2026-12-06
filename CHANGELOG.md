@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.2.3] - 2026-12-06
+
+### Security
+- **The maintainer's SSH public key is no longer shipped.** 0.2.2 and earlier included it as `authorized_keys`
+  and `install.sh` added it to every phone it installed, then turned off password login. The file is removed
+  (and git-ignored) and the installer adds only keys you give it. See the README migration note to find and
+  remove the old key (fingerprint `SHA256:bGxOit3pqW9XXs+LI1Nyijnpff++9bSFZ8mrQqSm9iw`) on a phone you installed earlier.
+
+### Added
+- `sh install.sh NAME [--ssh-key <file|->]`: your public key(s) from a file or stdin. Lines must be a known
+  key type plus base64 (private keys, option prefixes and other text are refused); only type and fingerprint are
+  printed. Keys are deduplicated and never removed, and a missing final newline in `authorized_keys` no longer
+  merges two keys.
+
+### Changed
+- **Breaking:** a fresh install needs `--ssh-key`. With no key at all, `install.sh` stops before changing
+  anything and never turns off password login. A rerun on a phone that already has a key needs nothing: the keys in
+  `~/.ssh/authorized_keys` are used.
+- Unknown arguments print the usage and exit 2 with nothing changed.
+
 ## [0.2.2] - 2026-11-28
 
 ### Changed
